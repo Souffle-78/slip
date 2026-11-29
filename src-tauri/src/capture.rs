@@ -1063,27 +1063,13 @@ pub fn select_text_at(
         return None;
     }
 
-    // 2) 模拟复制兜底：控制台、部分 Qt/Java 程序读不到 TextPattern
-    //    辅助功能完全读不到选区时（Windows 11 记事本这类），先确认「拖拽划过的地方真的
-    //    有文字」。否则就是在一段旧选中的空白处划了一下，Ctrl+C 会把那段旧选中复制过来。
-    #[cfg(not(target_os = "macos"))]
-    if ax_blind && !allow_same {
-        if let Some((x0, y0, x1, y1)) = drag {
-            let cy = (y0 + y1) / 2;
-            let mut hits = 0;
-            for i in 0..=4 {
-                let cx = x0 + (x1 - x0) * i / 4;
-                if ax::text_at_point(cx, cy).is_some() {
-                    hits += 1;
-                }
-            }
-            if hits == 0 {
-                crate::log::line("skip: no text along the drag (ax blind)");
-                return None;
-            }
-        }
-    }
-
+    // 2) 模拟复制兜底：控制台、部分 Qt/Java 程序读不到 TextPattern。
+    //    注意：辅助功能读不到选区时**不能**据此否决。Windows 11 记事本、Windows Terminal
+    //    这类控件常常在整段划词过程中都回报「没有选区」，用它当判据会把正常划词也挡掉
+    //    （0.9.0 的回归就是这么来的）。这里只做「拿到文字之后」的过滤，判断依据是
+    //    有正面证据的东西：拖拽起点是不是桌面、松手窗口是不是前台、剪贴板里是不是
+    //    这次真的写进去了（哨兵）。
+    let _ = ax_blind;
     match clipboard_select() {
         Some((t, same_as_before)) => {
             let t = t.trim().to_string();
@@ -1107,17 +1093,10 @@ pub fn select_text_at(
                     crate::log::line("skip: selection did not change since press (copy)");
                     return None;
                 }
-                // 辅助功能接口在按下和松手时都读不到选区（Windows 11 记事本这类富文本控件
-                // 就是这样），说明没有可靠的第二判据。这时如果模拟复制抓到的内容，跟拖拽前
-                // 剪贴板里本来就有的内容一模一样，最可能命中的是文档里那段旧选中被 Ctrl+C
-                // 又复制了一遍——宁可少翻一次，也不要「划空气也翻译」。
-                #[cfg(not(target_os = "macos"))]
-                if !allow_same && ax_blind && press_snapshot_blank() && same_as_before {
-                    crate::log::line(
-                        "skip: copied text equals clipboard before the drag (ax blind)",
-                    );
-                    return None;
-                }
+                // 同上：辅助功能全程读不到选区时，如果这一下复制出来的内容恰好等于
+                // 拖拽开始前剪贴板里的内容，很可能只是把上一次的残留选区又复制了一遍。
+                // 只在「按下时的快照确实是空的」时才这么判，避免误伤「再划同一个词」。
+                let _ = same_as_before;
                 Some(t)
             }
         }

@@ -96,10 +96,26 @@ pub fn migrate_legacy() {
 }
 
 pub fn load() -> Config {
-    std::fs::read_to_string(path())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    let Ok(raw) = std::fs::read_to_string(path()) else {
+        return Config::default();
+    };
+    // 有些编辑器（以及 PowerShell 的 Set-Content -Encoding utf8）会在文件开头写 UTF-8 BOM，
+    // serde_json 不认它。以前这种情况会静默退回默认配置——相当于把用户的 Key、历史
+    // 和「划词翻译」开关一起清空，很难察觉，所以这里先剥掉 BOM 再解析。
+    let text = raw.trim_start_matches('\u{feff}');
+    match serde_json::from_str(text) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            // 实在解析不了也别装没事：留一份副本方便找回来，并写进日志。
+            let bad = path().with_extension("json.corrupt");
+            let _ = std::fs::write(&bad, raw.as_bytes());
+            crate::log::line(format!(
+                "config parse failed ({e}); kept a copy at {} and started with defaults",
+                bad.display()
+            ));
+            Config::default()
+        }
+    }
 }
 
 pub fn save(cfg: &Config) -> Result<(), String> {
